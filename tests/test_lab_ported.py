@@ -62,6 +62,16 @@ def test_exploration_cannot_use_heldout_seeds(tmp_path):
         L.submit_stage(cid, L.p.STAGES[1])
 
 
+
+def test_final_seeds_are_reserved(tmp_path):
+    """FINAL_SEEDS (re-measuring only the picked winner) are off limits to every stage (chess lab 2d17f72)."""
+    p = pipeline(seeds_prelim=(777,))
+    p.FINAL_SEEDS = [777]
+    L = pcl.Lab(str(tmp_path / "lab.db"), p)
+    cid = L.add_candidate("A", {"b": 5, "e": 1})
+    with pytest.raises(RuntimeError, match="held-out seeds"):
+        L.submit_stage(cid, L.p.STAGES[1])
+
 def test_dataset_immutable_and_roles(tmp_path):
     L = pcl.Lab(str(tmp_path / "lab.db"), pipeline())
     f = tmp_path / "d.txt"
