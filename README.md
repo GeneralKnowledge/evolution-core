@@ -8,10 +8,13 @@ funnel) and takes only the parts it needs. MIT licence, standard library only.
 |---|---|---|
 | `evaluation` | Blocks matched by id across candidates; the lab supplies the estimator; generic `NormalMeanCI`, `BootstrapMeanCI`, `SignTest` | core |
 | `promotion` | Rules over Estimates: `LowerBoundAbove`, `NonInferior`, `Significant`, `NoConditionWorse` (named strata and margins, required), `All` | core |
-| `experiments` | Run manifests, immutable dataset registry; held-out roles `search`, `dev`, `dev_heldout`, `final` with evaluator `Grant`s, a write-once `FinalManifest` and an append-only `AccessLog` | core |
+| `experiments` | Run manifests, immutable dataset registry; held-out roles `search`, `dev`, `dev_heldout`, `final` with evaluator `Grant`s, a write-once `FinalManifest` and a hash-chained `AccessLog`; final-use limit enforced under a file lock. Workflow controls, not a security boundary (see `experiments/heldout.py`) | core |
 | `hall_of_fame` | Grow-only Hall of Fame; roles are the lab's own strings | core |
 | `populations` | `lab.Lab`: candidate store with lineage, resource-aware job queue, successive-elimination funnel; `nsga2` | optional |
 | `resources` | `sysmon` (GPU only if present), `thermal` (budget + CPU temperature guard), `bench` (useful worker count) | optional, never imported by the package |
+
+Status: 0.1.0 draft. Golden equivalence holds for the tested cases; for a single
+block the poker CI gave a zero-width interval and the core gives none (fails closed).
 
 ```bash
 pip install "evolution-core @ git+https://github.com/GeneralKnowledge/evolution-core@v0.1.0"

@@ -12,10 +12,21 @@ Roles, from least to most protected:
 
 There is no boolean escape hatch: access to a protected role needs a Grant that
 names the evaluator and the purpose, and the AccessLog records it.
+
+What this is and is not: these are workflow controls for honest experiments. They stop
+a pipeline from reading held-out or final data by mistake and leave a record of every
+read. They are not a security boundary: anyone who can run Python in the process, or
+edit the files, can construct a Grant or rewrite the log. The log is hash-chained, so
+an edit or deletion inside it is detectable with `AccessLog.verify()`, but not
+preventable, and truncating the tail is not detectable without an external copy of
+the last hash. The final-use limit is enforced under an exclusive file lock, so
+parallel workers on one machine cannot both use a candidate's last confirmation.
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -99,21 +110,60 @@ class Grant:
 
 
 class AccessLog:
-    """Append-only JSONL record of every audited access."""
+    """Append-only, hash-chained JSONL record of every audited access.
+
+    Each record carries `prev` (the previous record's `hash`) and its own `hash` over
+    its canonical content, so `verify()` finds edited, inserted or deleted records.
+    Appends and check-then-append sequences run under an exclusive lock on
+    '<path>.lock' (POSIX flock; one machine, one filesystem)."""
+
+    GENESIS = "0" * 64
 
     def __init__(self, path: str):
         self.path = path
 
-    def append(self, rec: dict) -> None:
+    @contextlib.contextmanager
+    def locked(self):
+        with open(self.path + ".lock", "a") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                yield self
+            finally:
+                fcntl.flock(lk, fcntl.LOCK_UN)
+
+    def _last_hash(self) -> str:
+        recs = self.records()
+        return recs[-1]["hash"] if recs else self.GENESIS
+
+    def _append_unlocked(self, rec: dict) -> dict:
+        body = {"time": time.time(), **rec, "prev": self._last_hash()}
+        body["hash"] = hashlib.sha256(_canon(body)).hexdigest()
         with open(self.path, "a") as f:
-            f.write(json.dumps({"time": time.time(), **rec}, sort_keys=True) + "\n")
+            f.write(json.dumps(body, sort_keys=True) + "\n")
             f.flush()
             os.fsync(f.fileno())
+        return body
+
+    def append(self, rec: dict) -> dict:
+        with self.locked():
+            return self._append_unlocked(rec)
 
     def records(self) -> list[dict]:
         if not os.path.exists(self.path):
             return []
         return [json.loads(x) for x in open(self.path) if x.strip()]
+
+    def verify(self) -> list[str]:
+        """Problems found in the chain (empty list = intact as far as it goes)."""
+        out, prev = [], self.GENESIS
+        for i, r in enumerate(self.records()):
+            body = {k: v for k, v in r.items() if k != "hash"}
+            if r.get("prev") != prev:
+                out.append(f"record {i}: chain broken (record inserted, deleted or reordered)")
+            if hashlib.sha256(_canon(body)).hexdigest() != r.get("hash"):
+                out.append(f"record {i}: content does not match its hash (edited)")
+            prev = r.get("hash")
+        return out
 
     def uses(self, role: str, candidate, digest: str | None) -> int:
         return sum(1 for r in self.records()
@@ -163,10 +213,11 @@ class SeedPlan:
         if role in AUDITED:
             if log is None:
                 raise HeldoutAccessError(f"{role} access needs an AccessLog")
-            if role == "final" and log.uses("final", candidate, digest) >= self.final.max_uses_per_candidate:
-                raise HeldoutAccessError(f"candidate {candidate!r} already used its final confirmation")
-            log.append({"evaluator": grant.evaluator, "role": role, "purpose": grant.purpose,
-                        "candidate": candidate, "manifest": digest, "n": len(self._sets[role])})
+            with log.locked():          # the use check and the record are one step
+                if role == "final" and log.uses("final", candidate, digest) >= self.final.max_uses_per_candidate:
+                    raise HeldoutAccessError(f"candidate {candidate!r} already used its final confirmation")
+                log._append_unlocked({"evaluator": grant.evaluator, "role": role, "purpose": grant.purpose,
+                                      "candidate": candidate, "manifest": digest, "n": len(self._sets[role])})
         return self._sets[role]
 
     def check(self, role: str, seeds: Iterable) -> None:
