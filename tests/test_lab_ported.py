@@ -91,3 +91,16 @@ def test_failed_job_marks_candidate(tmp_path):
     pcl.run(L, {"cpu": 1}, poll=0.01)
     assert L.cand(cid)["status"] == "failed"
     assert "ZeroDivisionError" in L.q1("select error from jobs where cand=?", cid)[0]
+
+
+def test_run_resumes_jobs_left_running(tmp_path):
+    """A stopped run leaves jobs 'running'; the next run puts them back in the queue (chess lab 063ef8b)."""
+    db = str(tmp_path / "lab.db")
+    L = pcl.Lab(db, pipeline())
+    a = L.add_candidate("A", {"b": 8, "e": 1})
+    L.add_candidate("A", {"b": 9, "e": 2})
+    L.x("update jobs set status='running', worker='dead', started=1 where id=(select min(id) from jobs)")
+    pcl.run(pcl.Lab(db, pipeline()), {"cpu": 3}, poll=0.01)
+    L2 = pcl.Lab(db, pipeline())
+    assert L2.q1("select count(*) from jobs where status in ('queued','running')")[0] == 0
+    assert a in {h["cand"] for h in L2.hall_of_fame()}
