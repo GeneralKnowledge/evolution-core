@@ -1,0 +1,20 @@
+[project]
+name = "evolution-core"
+version = "0.1.0"
+description = "Parts for evolutionary experiments: matched evaluation, promotion rules, held-out protection, provenance, Hall of Fame"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["evolution_core*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
